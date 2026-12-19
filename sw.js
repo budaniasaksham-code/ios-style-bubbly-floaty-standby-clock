@@ -1,4 +1,4 @@
-const CACHE = 'solar-clock-v5';
+const CACHE = 'solar-clock-v6';
 const ASSETS = ['./', './index.html', './sw.js'];
 
 self.addEventListener('install', (e) => {
@@ -16,6 +16,12 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   e.respondWith(
-    caches.match(e.request).then((cached) => cached || fetch(e.request))
+    fetch(e.request)
+      .then((res) => {
+        const copy = res.clone();
+        caches.open(CACHE).then((cache) => cache.put(e.request, copy));
+        return res;
+      })
+      .catch(() => caches.match(e.request))
   );
 });
