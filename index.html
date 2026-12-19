@@ -56,7 +56,12 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    will-change: transform;
+    will-change: transform, filter, opacity;
+    transition: filter 0.7s ease;
+  }
+
+  body.burnless .clock-stage {
+    filter: brightness(0.38);
   }
 
   .digits-container {
@@ -188,7 +193,7 @@
   <div class="toast" id="toast"></div>
 
   <script>
-    // Generate crisp 180x180 PNG icon for iOS Home Screen
+    // Generate crisp 180x180 PNG icon for Home Screen
     (function generateAppIcon() {
       const c = document.createElement('canvas');
       c.width = 180;
@@ -214,7 +219,7 @@
       document.getElementById('app-icon').href = c.toDataURL('image/png');
     })();
 
-    // Offline Service Worker cache for iOS Home Screen mode
+    // Offline Service Worker cache
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
@@ -277,6 +282,9 @@
     let isLocked = localStorage.getItem('solar_locked') === 'true';
     document.body.classList.toggle('locked', isLocked);
 
+    let isBurnless = localStorage.getItem('solar_burnless') === 'true';
+    document.body.classList.toggle('burnless', isBurnless);
+
     let demoOffset = 0;
     let lastHourStr = '';
     let lastMinStr = '';
@@ -321,6 +329,14 @@
       showToast(isLocked ? 'Screen Locked (Display Only)' : 'Screen Interactive');
     }
 
+    function toggleBurnlessMode() {
+      isBurnless = !isBurnless;
+      localStorage.setItem('solar_burnless', isBurnless);
+      document.body.classList.toggle('burnless', isBurnless);
+      if (!isBurnless) stageEl.style.opacity = '1';
+      showToast(isBurnless ? 'Burnless Mode On' : 'Burnless Mode Off');
+    }
+
     async function requestWakeLock() {
       try {
         if ('wakeLock' in navigator) {
@@ -349,6 +365,7 @@
     let lastWakeTime = 0;
     let lastMouseWake = 0;
     let longPressTimer = null;
+    let fourFingerTriggered = false;
 
     function createGlyphElement(char) {
       const div = document.createElement('div');
@@ -391,9 +408,19 @@
       }
     });
 
-    // iPhone multi-touch shortcuts:
-    // 2-finger tap = 12h/24h | 3-finger tap = Leading zero | Long-press background = Lock/Unlock
+    // Multi-touch shortcuts:
+    // 2-finger tap = 12h/24h | 3-finger tap = Leading zero | 4-finger tap = Burnless Mode | Long-press background = Lock/Unlock
     document.body.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 4) {
+        e.preventDefault();
+        clearTimeout(longPressTimer);
+        suppressNextClick = true;
+        if (!fourFingerTriggered) {
+          fourFingerTriggered = true;
+          toggleBurnlessMode();
+        }
+        return;
+      }
       if (e.touches.length === 2 && !isLocked) {
         e.preventDefault();
         clearTimeout(longPressTimer);
@@ -425,7 +452,12 @@
     }, { passive: false });
 
     document.body.addEventListener('touchmove', () => clearTimeout(longPressTimer));
-    document.body.addEventListener('touchend', () => clearTimeout(longPressTimer));
+    document.body.addEventListener('touchend', (e) => {
+      clearTimeout(longPressTimer);
+      if (e.touches.length === 0) {
+        fourFingerTriggered = false;
+      }
+    });
 
     document.body.addEventListener('click', () => {
       if (isLocked) return;
@@ -451,6 +483,10 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'i' || e.key === 'I') {
         toggleScreenLock();
+        return;
+      }
+      if (e.key === 'b' || e.key === 'B') {
+        toggleBurnlessMode();
         return;
       }
       if (isLocked) return;
@@ -489,6 +525,10 @@
       } else if (e.key === 'solar_locked') {
         isLocked = e.newValue === 'true';
         document.body.classList.toggle('locked', isLocked);
+      } else if (e.key === 'solar_burnless') {
+        isBurnless = e.newValue === 'true';
+        document.body.classList.toggle('burnless', isBurnless);
+        if (!isBurnless) stageEl.style.opacity = '1';
       }
     });
 
@@ -758,9 +798,18 @@
       const unitPx = getUnitPx();
       const portrait = isPortrait();
 
-      const burnX = Math.sin(t * 0.0105) * 6;
-      const burnY = Math.cos(t * 0.0082) * 5;
+      // Burnless Mode expands the anti-burn-in pixel-shift orbit and gently cycles subpixel load
+      const driftAmpX = isBurnless ? 24 : 6;
+      const driftAmpY = isBurnless ? 18 : 5;
+      const driftSpeed = isBurnless ? 1.8 : 1.0;
+      const burnX = Math.sin(t * 0.0105 * driftSpeed) * driftAmpX;
+      const burnY = Math.cos(t * 0.0082 * driftSpeed) * driftAmpY;
       stageEl.style.transform = `translate3d(${burnX.toFixed(2)}px, ${burnY.toFixed(2)}px, 0)`;
+
+      if (isBurnless) {
+        const restPulse = 0.94 + Math.sin(t * 0.25) * 0.06;
+        stageEl.style.opacity = restPulse.toFixed(3);
+      }
 
       for (let i = activeTransitions.length - 1; i >= 0; i--) {
         const tr = activeTransitions[i];
