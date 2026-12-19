@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Solar Clock">
+<meta name="theme-color" content="#000000">
+<title>Solar Clock</title>
+<link id="app-icon" rel="apple-touch-icon" href="">
+<style>
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+  }
+
+  :root {
+    /* Landscape: wide 4-digit row */
+    --digit-h: min(70vh, 34vw);
+  }
+
+  @media (orientation: portrait) {
+    :root {
+      /* Portrait: tall 2x2 stacked layout */
+      --digit-h: min(41vh, 56vw);
+    }
+  }
+
+  html, body {
+    background: #000000;
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+  }
+
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    cursor: pointer;
+  }
+
+  body.locked { cursor: default; }
+  body.locked .digit-slot { cursor: default; }
+
+  .clock-stage {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    will-change: transform;
+  }
+
+  .digits-container {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    isolation: isolate;
+  }
+
+  .time-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .digit-slot {
+    position: relative;
+    height: var(--digit-h);
+    width: calc(var(--digit-h) * 0.72);
+    margin: 0 calc(var(--digit-h) * -0.107);
+    mix-blend-mode: screen;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: grab;
+    will-change: transform;
+  }
+
+  .digit-slot.dragging { cursor: grabbing; }
+
+  /* Landscape center gap behind colon dots */
+  @media (orientation: landscape) {
+    .hours-row .digit-slot:last-child { margin-right: calc(var(--digit-h) * -0.063); }
+    .minutes-row .digit-slot:first-child { margin-left: calc(var(--digit-h) * -0.063); }
+  }
+
+  /* Portrait stacked layout: hours directly above minutes */
+  @media (orientation: portrait) {
+    .digits-container {
+      flex-direction: column;
+    }
+    .minutes-row {
+      margin-top: calc(var(--digit-h) * -0.135);
+    }
+    .colon {
+      display: none !important;
+    }
+  }
+
+  .glyph-item {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    will-change: transform, opacity;
+  }
+
+  .glyph-item svg {
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+
+  .digit-fill {
+    fill: currentColor;
+    fill-rule: evenodd;
+    transition: fill 0.6s ease;
+  }
+
+  .colon {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--digit-h) * 0.164);
+    z-index: 20;
+    pointer-events: none;
+  }
+
+  .dot {
+    width: calc(var(--digit-h) * 0.164);
+    height: calc(var(--digit-h) * 0.164);
+    border-radius: 50%;
+    background: linear-gradient(165deg, #ffffff 0%, #f0f0f5 60%, #d8d8e0 100%);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+    will-change: transform;
+  }
+
+  .toast {
+    position: fixed;
+    bottom: max(3.5vh, env(safe-area-inset-bottom) + 16px);
+    left: 50%;
+    transform: translateX(-50%) translateY(10px);
+    background: rgba(255, 255, 255, 0.14);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    color: rgba(255, 255, 255, 0.9);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    padding: 7px 16px;
+    border-radius: 999px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.35s ease, transform 0.35s ease;
+    z-index: 50;
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+</style>
+</head>
+<body>
+  <div class="clock-stage" id="stage">
+    <div class="digits-container" id="digits"></div>
+    <div class="colon" id="colon">
+      <div class="dot" id="dot1"></div>
+      <div class="dot" id="dot2"></div>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+
+  <script>
+    // Generate crisp 180x180 PNG icon for iOS Home Screen
+    (function generateAppIcon() {
+      const c = document.createElement('canvas');
+      c.width = 180;
+      c.height = 180;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, 180, 180);
+      ctx.globalCompositeOperation = 'screen';
+      ctx.fillStyle = '#EE5D43';
+      ctx.beginPath();
+      ctx.roundRect(24, 34, 68, 112, 34);
+      ctx.fill();
+      ctx.fillStyle = '#F58E7B';
+      ctx.beginPath();
+      ctx.roundRect(76, 34, 68, 112, 34);
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(154, 72, 10, 0, Math.PI * 2);
+      ctx.arc(154, 108, 10, 0, Math.PI * 2);
+      ctx.fill();
+      document.getElementById('app-icon').href = c.toDataURL('image/png');
+    })();
+
+    // Offline Service Worker cache for iOS Home Screen mode
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+
+    const GLYPHS = {
+      '0': `
+        M 110 8 C 176 8 212 58 212 150 C 212 242 176 292 110 292 C 44 292 8 242 8 150 C 8 58 44 8 110 8 Z
+        M 110 72 C 80 72 72 102 72 150 C 72 198 80 228 110 228 C 140 228 148 198 148 150 C 148 102 140 72 110 72 Z
+      `,
+      '1': `
+        M 122 10 C 146 10 162 24 162 50 L 162 256 C 162 278 148 292 128 292 C 108 292 94 278 94 256 L 94 94 L 62 118 C 46 130 26 126 16 110 C 6 94 10 74 26 62 L 94 16 C 102 12 112 10 122 10 Z
+      `,
+      '2': `
+        M 112 8 C 172 8 208 44 208 96 C 208 138 184 168 136 204 L 104 228 L 182 228 C 202 228 214 240 214 260 C 214 280 202 292 182 292 L 42 292 C 20 292 8 278 8 258 C 8 242 16 228 32 214 L 98 160 C 130 134 142 118 142 98 C 142 78 128 66 108 66 C 88 66 76 78 70 96 C 64 114 48 122 30 116 C 12 110 4 92 12 72 C 26 32 64 8 112 8 Z
+      `,
+      '3': `
+        M 110 8 C 168 8 204 40 204 86 C 204 118 186 140 160 148 C 192 158 212 184 212 218 C 212 266 170 292 108 292 C 56 292 20 268 10 234 C 4 216 14 198 32 194 C 50 190 64 200 72 216 C 78 228 92 234 108 234 C 132 234 146 222 146 204 C 146 184 132 174 104 174 L 92 174 C 74 174 62 162 62 146 C 62 130 74 118 92 118 L 102 118 C 126 118 138 108 138 90 C 138 74 126 64 106 64 C 90 64 78 70 72 82 C 64 96 48 102 32 96 C 16 90 10 72 18 54 C 32 24 66 8 110 8 Z
+      `,
+      '4': `
+        M 142 10 C 164 10 178 24 178 48 L 178 182 L 194 182 C 210 182 220 192 220 208 C 220 224 210 234 194 234 L 178 234 L 178 258 C 178 278 164 292 144 292 C 124 292 112 278 112 258 L 112 234 L 32 234 C 12 234 0 220 0 200 C 0 188 4 178 12 166 L 106 28 C 116 14 128 10 142 10 Z
+        M 112 96 L 64 182 L 112 182 Z
+      `,
+      '5': `
+        M 54 10 L 176 10 C 194 10 206 22 206 38 C 206 54 194 66 176 66 L 84 66 L 78 116 C 92 108 108 104 126 104 C 178 104 212 140 212 196 C 212 256 170 292 108 292 C 56 292 20 268 10 232 C 4 214 14 196 32 192 C 50 188 66 198 74 214 C 80 228 92 234 110 234 C 134 234 148 218 148 196 C 148 172 134 158 110 158 C 94 158 82 164 72 174 C 60 186 42 186 28 176 C 16 168 12 154 14 138 L 24 42 C 26 22 38 10 54 10 Z
+      `,
+      '6': `
+        M 124 8 C 164 8 192 26 202 54 C 208 70 198 88 180 94 C 164 98 148 90 140 76 C 134 66 124 62 112 62 C 84 62 72 88 70 132 C 84 118 104 110 126 110 C 178 110 212 146 212 200 C 212 256 172 292 112 292 C 46 292 8 244 8 158 C 8 58 54 8 124 8 Z
+        M 112 164 C 88 164 74 178 74 200 C 74 222 88 236 112 236 C 136 236 150 222 150 200 C 150 178 136 164 112 164 Z
+      `,
+      '7': `
+        M 32 10 L 188 10 C 208 10 220 24 220 44 C 220 56 216 68 208 82 L 116 266 C 106 284 90 292 72 292 C 50 292 36 276 40 256 C 42 248 46 240 50 232 L 138 68 L 32 68 C 14 68 2 56 2 39 C 2 22 14 10 32 10 Z
+      `,
+      '8': `
+        M 110 8 C 166 8 200 38 200 82 C 200 112 184 132 162 144 C 190 156 210 180 210 214 C 210 264 170 292 110 292 C 50 292 10 264 10 214 C 10 180 30 156 58 144 C 36 132 20 112 20 82 C 20 38 54 8 110 8 Z
+        M 110 62 C 88 62 76 74 76 92 C 76 110 88 122 110 122 C 132 122 144 110 144 92 C 144 74 132 62 110 62 Z
+        M 110 172 C 84 172 70 186 70 208 C 70 230 84 242 110 242 C 136 242 150 230 150 208 C 150 186 136 172 110 172 Z
+      `,
+      '9': `
+        M 108 8 C 174 8 212 56 212 142 C 212 242 166 292 96 292 C 56 292 28 274 18 246 C 12 230 22 212 40 206 C 56 202 72 210 80 224 C 86 234 96 238 108 238 C 136 238 148 212 150 168 C 136 182 116 190 94 190 C 42 190 8 154 8 100 C 8 44 48 8 108 8 Z
+        M 108 64 C 84 64 70 78 70 100 C 70 122 84 136 108 136 C 132 136 146 122 146 100 C 146 78 132 64 108 64 Z
+      `
+    };
+
+    const palettes = [
+      { name: 'Coral Peach', colors: ['#EE5D43', '#F58E7B', '#EE5D43', '#F58E7B'] },
+      { name: 'Cobalt Sky',  colors: ['#0A66D6', '#4DA3FF', '#0A66D6', '#4DA3FF'] },
+      { name: 'Flamingo',    colors: ['#FF4F79', '#FF8DA8', '#FF4F79', '#FF8DA8'] },
+      { name: 'Orchid',      colors: ['#D95CE6', '#EC96F5', '#D95CE6', '#EC96F5'] },
+      { name: 'Solar Gold',  colors: ['#F5B800', '#FFD859', '#F5B800', '#FFD859'] },
+      { name: 'Tangerine',   colors: ['#FF8811', '#FFB366', '#FF8811', '#FFB366'] },
+      { name: 'Mint Leaf',   colors: ['#34C759', '#7AE595', '#34C759', '#7AE595'] },
+      { name: 'Aqua Cyan',   colors: ['#00B8D9', '#66E3F7', '#00B8D9', '#66E3F7'] },
+      { name: 'Night Red',   colors: ['#D70015', '#FF453A', '#D70015', '#FF453A'] }
+    ];
+
+    let pIndex = Number(localStorage.getItem('solar_palette') || 0) % palettes.length;
+    let use24Hour = localStorage.getItem('solar_24h') === 'true';
+    let padZero = localStorage.getItem('solar_padZero') !== 'false';
+
+    let isLocked = localStorage.getItem('solar_locked') === 'true';
+    document.body.classList.toggle('locked', isLocked);
+
+    let demoOffset = 0;
+    let lastHourStr = '';
+    let lastMinStr = '';
+
+    const stageEl = document.getElementById('stage');
+    const digitsEl = document.getElementById('digits');
+    const colonEl = document.getElementById('colon');
+    const dot1 = document.getElementById('dot1');
+    const dot2 = document.getElementById('dot2');
+    const toastEl = document.getElementById('toast');
+    let toastTimer = null;
+
+    function isPortrait() {
+      return window.innerHeight > window.innerWidth;
+    }
+
+    function getUnitPx() {
+      const h = isPortrait()
+        ? Math.min(window.innerHeight * 0.41, window.innerWidth * 0.56)
+        : Math.min(window.innerHeight * 0.70, window.innerWidth * 0.34);
+      return h / 70;
+    }
+
+    function showToast(text) {
+      toastEl.textContent = text;
+      toastEl.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1600);
+    }
+
+    function toggleScreenLock() {
+      isLocked = !isLocked;
+      localStorage.setItem('solar_locked', isLocked);
+      document.body.classList.toggle('locked', isLocked);
+      slots.forEach(s => {
+        s.hovered = false;
+        s.dragging = false;
+        s.el.classList.remove('dragging');
+        s.el.style.zIndex = '';
+      });
+      dragInfo = null;
+      showToast(isLocked ? 'Screen Locked (Display Only)' : 'Screen Interactive');
+    }
+
+    async function requestWakeLock() {
+      try {
+        if ('wakeLock' in navigator) {
+          await navigator.wakeLock.request('screen');
+        }
+      } catch (_) {}
+    }
+    requestWakeLock();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') requestWakeLock();
+    });
+
+    const slots = [];
+    const seeds = [
+      { f1: 0.71, f2: 1.13, f3: 0.43, p1: 0.2, p2: 1.7, p3: 3.1 },
+      { f1: 0.63, f2: 1.27, f3: 0.49, p1: 2.4, p2: 0.5, p3: 4.2 },
+      { f1: 0.79, f2: 1.07, f3: 0.41, p1: 4.1, p2: 2.9, p3: 1.3 },
+      { f1: 0.67, f2: 1.19, f3: 0.47, p1: 1.5, p2: 4.4, p3: 2.6 }
+    ];
+
+    const waterWaves = [];
+    const activeTransitions = [];
+
+    let dragInfo = null;
+    let suppressNextClick = false;
+    let lastWakeTime = 0;
+    let lastMouseWake = 0;
+    let longPressTimer = null;
+
+    function createGlyphElement(char) {
+      const div = document.createElement('div');
+      div.className = 'glyph-item';
+      div.innerHTML = `<svg viewBox="-10 -10 240 320" aria-label="${char}"><path class="digit-fill" d="${GLYPHS[char] || ''}"/></svg>`;
+      return div;
+    }
+
+    // 2D pond coordinate per digit (adapts seamlessly between horizontal row & 2x2 portrait stack)
+    function getSlotPondCoord(s) {
+      if (isPortrait()) {
+        const px = (s.col - (s.rowLen - 1) / 2) * 1.1;
+        const py = s.row === 0 ? -0.65 : 0.65;
+        return { x: px, y: py };
+      }
+      return { x: (s.index - (slots.length - 1) / 2) * 1.1, y: 0 };
+    }
+
+    function applyColors() {
+      const colors = palettes[pIndex].colors;
+      slots.forEach((s) => {
+        // In portrait 2x2, offset bottom row color by 1 so vertically stacked digits contrast too
+        const colorIdx = isPortrait() ? (s.row + s.col) : s.index;
+        s.el.style.color = colors[colorIdx % colors.length];
+      });
+    }
+
+    function emitPondWave(originX, originY, nowMs, amplitude = 3.8, speed = 4.2, frequency = 9.5, decay = 1.55) {
+      waterWaves.push({ originX, originY, startTime: nowMs, speed, amplitude, frequency, decay });
+    }
+
+    document.body.addEventListener('pointermove', (e) => {
+      if (isLocked || dragInfo) return;
+      const nowMs = performance.now();
+      if (nowMs - lastMouseWake > 140) {
+        lastMouseWake = nowMs;
+        const normX = ((e.clientX / window.innerWidth) - 0.5) * 4.0;
+        const normY = isPortrait() ? ((e.clientY / window.innerHeight) - 0.5) * 2.4 : 0;
+        emitPondWave(normX, normY, nowMs, 0.75, 4.4, 9.0, 2.2);
+      }
+    });
+
+    // iPhone multi-touch shortcuts:
+    // 2-finger tap = 12h/24h | 3-finger tap = Leading zero | Long-press background = Lock/Unlock
+    document.body.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 2 && !isLocked) {
+        e.preventDefault();
+        clearTimeout(longPressTimer);
+        suppressNextClick = true;
+        use24Hour = !use24Hour;
+        localStorage.setItem('solar_24h', use24Hour);
+        lastHourStr = '';
+        checkTime();
+        showToast(use24Hour ? '24-Hour Format' : '12-Hour Format');
+        return;
+      }
+      if (e.touches.length === 3 && !isLocked) {
+        e.preventDefault();
+        clearTimeout(longPressTimer);
+        suppressNextClick = true;
+        padZero = !padZero;
+        localStorage.setItem('solar_padZero', padZero);
+        lastHourStr = '';
+        checkTime();
+        showToast(padZero ? 'Leading Zero On' : 'Leading Zero Off');
+        return;
+      }
+      if (e.touches.length === 1 && e.target === document.body) {
+        longPressTimer = setTimeout(() => {
+          suppressNextClick = true;
+          toggleScreenLock();
+        }, 650);
+      }
+    }, { passive: false });
+
+    document.body.addEventListener('touchmove', () => clearTimeout(longPressTimer));
+    document.body.addEventListener('touchend', () => clearTimeout(longPressTimer));
+
+    document.body.addEventListener('click', () => {
+      if (isLocked) return;
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        return;
+      }
+      pIndex = (pIndex + 1) % palettes.length;
+      localStorage.setItem('solar_palette', pIndex);
+      applyColors();
+      showToast(palettes[pIndex].name);
+    });
+
+    document.body.addEventListener('dblclick', () => {
+      if (isLocked) return;
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.();
+      } else {
+        document.exitFullscreen?.();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'i' || e.key === 'I') {
+        toggleScreenLock();
+        return;
+      }
+      if (isLocked) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        demoOffset++;
+        checkTime();
+      } else if (e.key === 'h' || e.key === 'H') {
+        use24Hour = !use24Hour;
+        localStorage.setItem('solar_24h', use24Hour);
+        lastHourStr = '';
+        checkTime();
+        showToast(use24Hour ? '24-Hour Format' : '12-Hour Format');
+      } else if (e.key === 'z' || e.key === 'Z') {
+        padZero = !padZero;
+        localStorage.setItem('solar_padZero', padZero);
+        lastHourStr = '';
+        checkTime();
+        showToast(padZero ? 'Leading Zero On' : 'Leading Zero Off');
+      }
+    });
+
+    window.addEventListener('storage', (e) => {
+      if (e.key === 'solar_palette') {
+        pIndex = Number(e.newValue || 0) % palettes.length;
+        applyColors();
+      } else if (e.key === 'solar_24h') {
+        use24Hour = e.newValue === 'true';
+        lastHourStr = '';
+        checkTime();
+      } else if (e.key === 'solar_padZero') {
+        padZero = e.newValue !== 'false';
+        lastHourStr = '';
+        checkTime();
+      } else if (e.key === 'solar_locked') {
+        isLocked = e.newValue === 'true';
+        document.body.classList.toggle('locked', isLocked);
+      }
+    });
+
+    window.addEventListener('resize', applyColors);
+
+    function buildClockLayout(hStr, mStr, animateEntrance = false) {
+      digitsEl.innerHTML = '';
+      slots.length = 0;
+
+      const hoursRow = document.createElement('div');
+      hoursRow.className = 'time-row hours-row';
+      const minutesRow = document.createElement('div');
+      minutesRow.className = 'time-row minutes-row';
+
+      digitsEl.appendChild(hoursRow);
+      digitsEl.appendChild(minutesRow);
+
+      const rowsData = [
+        { chars: [...hStr], container: hoursRow, rowIdx: 0 },
+        { chars: [...mStr], container: minutesRow, rowIdx: 1 }
+      ];
+
+      const totalCount = hStr.length + mStr.length;
+      const startSign = Math.random() < 0.5 ? -1 : 1;
+      let globalIdx = 0;
+
+      rowsData.forEach(({ chars, container, rowIdx }) => {
+        chars.forEach((char, colIdx) => {
+          const i = globalIdx++;
+          const slotEl = document.createElement('div');
+          slotEl.className = 'digit-slot';
+
+          const glyphEl = createGlyphElement(char);
+          slotEl.appendChild(glyphEl);
+          container.appendChild(slotEl);
+
+          const baseY = i % 2 === 0 ? -1.3 : 1.3;
+          const leanSign = (i % 2 === 0 ? 1 : -1) * startSign;
+          const baseTilt = leanSign * (1.6 + Math.random() * 1.5);
+
+          const state = {
+            index: i,
+            row: rowIdx,
+            col: colIdx,
+            rowLen: chars.length,
+            baseY,
+            baseTilt,
+            el: slotEl,
+            currentGlyph: glyphEl,
+            hovered: false,
+            dragging: false,
+            dragX: 0,
+            dragY: 0,
+            dragVelX: 0,
+            dragVelY: 0,
+            hoverScale: 1,
+            hoverScaleVel: 0,
+            hoverLift: 0,
+            hoverLiftVel: 0,
+            pushX: 0,
+            pushY: 0,
+            pushVelX: 0,
+            pushVelY: 0
+          };
+
+          if (animateEntrance) {
+            glyphEl.style.transform = 'translateY(-45%)';
+            glyphEl.style.opacity = '0';
+            const delay = i * 110;
+            setTimeout(() => {
+              const nowMs = performance.now();
+              const coord = getSlotPondCoord(state);
+              activeTransitions.push({
+                startTime: nowMs,
+                duration: 1350,
+                oldGlyph: null,
+                newGlyph: glyphEl
+              });
+              emitPondWave(coord.x, coord.y, nowMs, 3.0, 4.4, 9.5, 1.6);
+            }, delay);
+          }
+
+          slotEl.addEventListener('mouseenter', () => {
+            if (isLocked) return;
+            state.hovered = true;
+            if (!state.dragging) slotEl.style.zIndex = '15';
+          });
+          slotEl.addEventListener('mouseleave', () => {
+            state.hovered = false;
+            if (!state.dragging) slotEl.style.zIndex = '';
+          });
+
+          slotEl.addEventListener('pointerdown', (e) => {
+            if (isLocked || (e.pointerType === 'mouse' && e.button !== 0)) return;
+            e.stopPropagation();
+            slotEl.setPointerCapture(e.pointerId);
+
+            state.dragging = true;
+            slotEl.classList.add('dragging');
+            slotEl.style.zIndex = '30';
+
+            dragInfo = {
+              index: i,
+              pointerId: e.pointerId,
+              startClientX: e.clientX,
+              startClientY: e.clientY,
+              startDragX: state.dragX,
+              startDragY: state.dragY,
+              lastClientX: e.clientX,
+              lastClientY: e.clientY,
+              moved: false
+            };
+
+            const coord = getSlotPondCoord(state);
+            emitPondWave(coord.x, coord.y, performance.now(), 1.6, 4.6, 10.0, 2.0);
+          });
+
+          slotEl.addEventListener('pointermove', (e) => {
+            if (isLocked || !dragInfo || dragInfo.index !== i || dragInfo.pointerId !== e.pointerId) return;
+
+            const unitPx = getUnitPx();
+            const dxPx = e.clientX - dragInfo.startClientX;
+            const dyPx = e.clientY - dragInfo.startClientY;
+
+            if (Math.hypot(dxPx, dyPx) > 4) {
+              dragInfo.moved = true;
+            }
+
+            const stepVx = ((e.clientX - dragInfo.lastClientX) / unitPx) * 45;
+            const stepVy = ((e.clientY - dragInfo.lastClientY) / unitPx) * 45;
+            dragInfo.lastClientX = e.clientX;
+            dragInfo.lastClientY = e.clientY;
+
+            state.dragX = dragInfo.startDragX + dxPx / unitPx;
+            state.dragY = dragInfo.startDragY + dyPx / unitPx;
+            state.dragVelX = stepVx;
+            state.dragVelY = stepVy;
+
+            const nowMs = performance.now();
+            const speedMag = Math.hypot(stepVx, stepVy);
+            if (speedMag > 6 && nowMs - lastWakeTime > 75) {
+              lastWakeTime = nowMs;
+              const coord = getSlotPondCoord(state);
+              const wakeAmp = Math.min(speedMag * 0.035, 2.2);
+              emitPondWave(coord.x + state.dragX / 35, coord.y + state.dragY / 35, nowMs, wakeAmp, 4.5, 10.5, 2.1);
+            }
+          });
+
+          const endDrag = (e) => {
+            if (!dragInfo || dragInfo.index !== i || dragInfo.pointerId !== e.pointerId) return;
+
+            if (dragInfo.moved) {
+              suppressNextClick = true;
+            }
+
+            state.dragging = false;
+            slotEl.classList.remove('dragging');
+            slotEl.style.zIndex = state.hovered ? '15' : '';
+
+            const releaseEnergy = Math.min(
+              Math.hypot(state.dragX, state.dragY) * 0.14 + Math.hypot(state.dragVelX, state.dragVelY) * 0.02,
+              4.5
+            );
+            if (releaseEnergy > 0.35) {
+              const coord = getSlotPondCoord(state);
+              emitPondWave(coord.x, coord.y, performance.now(), releaseEnergy, 4.4, 9.6, 1.6);
+            }
+
+            dragInfo = null;
+          };
+
+          slotEl.addEventListener('pointerup', endDrag);
+          slotEl.addEventListener('pointercancel', endDrag);
+
+          slots.push(state);
+        });
+      });
+
+      colonEl.style.left = totalCount === 3 ? '36.5%' : '50%';
+      applyColors();
+    }
+
+    function transitionDigit(index, newChar, nowMs) {
+      const state = slots[index];
+      const oldGlyph = state.currentGlyph;
+      const newGlyph = createGlyphElement(newChar);
+
+      const leanSign = state.baseTilt >= 0 ? 1 : -1;
+      state.baseTilt = leanSign * (1.6 + Math.random() * 1.5);
+
+      newGlyph.style.transform = 'translateY(-45%)';
+      newGlyph.style.opacity = '0';
+      state.el.appendChild(newGlyph);
+      state.currentGlyph = newGlyph;
+
+      activeTransitions.push({
+        startTime: nowMs,
+        duration: 1350,
+        oldGlyph,
+        newGlyph
+      });
+
+      const coord = getSlotPondCoord(state);
+      emitPondWave(coord.x, coord.y, nowMs, 3.8, 4.2, 9.5, 1.55);
+    }
+
+    function sampleWaterSurface(x, y, nowMs) {
+      let totalY = 0;
+      for (let i = waterWaves.length - 1; i >= 0; i--) {
+        const w = waterWaves[i];
+        const elapsed = (nowMs - w.startTime) / 1000;
+        const dist = Math.hypot(x - w.originX, y - w.originY);
+        const arrivalTime = dist / w.speed;
+        const localTime = elapsed - arrivalTime;
+
+        if (localTime > 0) {
+          const envelope = Math.min(localTime * 14, 1) * Math.exp(-w.decay * elapsed);
+          const attenuation = 1 / (1 + dist * 0.45);
+          totalY += w.amplitude * attenuation * envelope * Math.sin(w.frequency * localTime);
+        }
+
+        if (elapsed > 3.6) {
+          waterWaves.splice(i, 1);
+        }
+      }
+      return totalY;
+    }
+
+    function checkTime(isInitial = false) {
+      const now = new Date(Date.now() + demoOffset * 60000);
+      const rawH = use24Hour ? now.getHours() : (now.getHours() % 12 || 12);
+      const hStr = padZero ? String(rawH).padStart(2, '0') : String(rawH);
+      const mStr = String(now.getMinutes()).padStart(2, '0');
+
+      const fullStr = hStr + mStr;
+      if (slots.length !== fullStr.length) {
+        buildClockLayout(hStr, mStr, isInitial);
+        lastHourStr = hStr;
+        lastMinStr = mStr;
+        return;
+      }
+
+      const prevFull = lastHourStr + lastMinStr;
+      const nowMs = performance.now();
+      [...fullStr].forEach((char, i) => {
+        if (char !== prevFull[i]) {
+          transitionDigit(i, char, nowMs);
+        }
+      });
+      lastHourStr = hStr;
+      lastMinStr = mStr;
+    }
+
+    function easeOutQuint(t) {
+      return 1 - Math.pow(1 - t, 5);
+    }
+    function easeInOutCubic(t) {
+      return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    }
+
+    let prevFrame = performance.now();
+
+    function animate(nowMs) {
+      const dt = Math.min((nowMs - prevFrame) / 1000, 0.05);
+      prevFrame = nowMs;
+      const t = nowMs / 1000;
+      const unitPx = getUnitPx();
+      const portrait = isPortrait();
+
+      const burnX = Math.sin(t * 0.0105) * 6;
+      const burnY = Math.cos(t * 0.0082) * 5;
+      stageEl.style.transform = `translate3d(${burnX.toFixed(2)}px, ${burnY.toFixed(2)}px, 0)`;
+
+      for (let i = activeTransitions.length - 1; i >= 0; i--) {
+        const tr = activeTransitions[i];
+        const progress = Math.min((nowMs - tr.startTime) / tr.duration, 1);
+
+        if (tr.oldGlyph) {
+          const outP = Math.min(progress / 0.78, 1);
+          const outEase = easeInOutCubic(outP);
+          tr.oldGlyph.style.transform = `translateY(${(outEase * 42).toFixed(2)}%)`;
+          tr.oldGlyph.style.opacity = String(1 - outEase);
+        }
+
+        const inEase = easeOutQuint(progress);
+        tr.newGlyph.style.transform = `translateY(${((1 - inEase) * -45).toFixed(2)}%)`;
+        tr.newGlyph.style.opacity = String(Math.min(progress * 2.2, 1));
+
+        if (progress >= 1) {
+          if (tr.oldGlyph) tr.oldGlyph.remove();
+          tr.newGlyph.style.transform = '';
+          tr.newGlyph.style.opacity = '';
+          activeTransitions.splice(i, 1);
+        }
+      }
+
+      const activeDragger = slots.find(s => s.dragging);
+      const getHomePos2D = (s) => {
+        if (portrait) {
+          return { x: s.col * 36, y: s.row * 60 + s.baseY };
+        }
+        return { x: s.index * 36, y: s.baseY };
+      };
+
+      const draggerPos = activeDragger
+        ? (() => {
+            const h = getHomePos2D(activeDragger);
+            return {
+              index: activeDragger.index,
+              x: h.x + activeDragger.dragX,
+              y: h.y + activeDragger.dragY,
+              vx: activeDragger.dragVelX,
+              vy: activeDragger.dragVelY
+            };
+          })()
+        : null;
+
+      slots.forEach((s, i) => {
+        const coord = getSlotPondCoord(s);
+        const waveY = sampleWaterSurface(coord.x, coord.y, nowMs);
+
+        if (!s.dragging) {
+          const returnK = 85;
+          const returnDamp = 11.5;
+          s.dragVelX += (-returnK * s.dragX - returnDamp * s.dragVelX) * dt;
+          s.dragX += s.dragVelX * dt;
+
+          s.dragVelY += (-returnK * s.dragY - returnDamp * s.dragVelY) * dt;
+          s.dragY += s.dragVelY * dt;
+        }
+
+        let targetPushX = 0;
+        let targetPushY = 0;
+        if (draggerPos && draggerPos.index !== i) {
+          const myHome = getHomePos2D(s);
+          const dx = myHome.x - draggerPos.x;
+          const dy = myHome.y - draggerPos.y;
+          const dist = Math.hypot(dx, dy);
+
+          if (dist < 52 && dist > 0.1) {
+            const falloff = Math.pow(1 - dist / 52, 2);
+            targetPushX = (dx / dist) * falloff * 7.5 + draggerPos.vx * falloff * 0.08;
+            targetPushY = (dy / dist) * falloff * 6.5 + draggerPos.vy * falloff * 0.08;
+          }
+        }
+
+        const pushK = 70;
+        const pushDamp = 10;
+        s.pushVelX += (-pushK * (s.pushX - targetPushX) - pushDamp * s.pushVelX) * dt;
+        s.pushX += s.pushVelX * dt;
+
+        s.pushVelY += (-pushK * (s.pushY - targetPushY) - pushDamp * s.pushVelY) * dt;
+        s.pushY += s.pushVelY * dt;
+
+        const targetScale = s.dragging ? 1.13 : (!isLocked && s.hovered) ? 1.09 : 1.0;
+        const targetLift = s.dragging ? 0.0 : (!isLocked && s.hovered) ? -2.2 : 0.0;
+        const hoverK = 145;
+        const hoverDamp = 16;
+
+        s.hoverScaleVel += (-hoverK * (s.hoverScale - targetScale) - hoverDamp * s.hoverScaleVel) * dt;
+        s.hoverScale += s.hoverScaleVel * dt;
+
+        s.hoverLiftVel += (-hoverK * (s.hoverLift - targetLift) - hoverDamp * s.hoverLiftVel) * dt;
+        s.hoverLift += s.hoverLiftVel * dt;
+
+        const driftScale = s.dragging ? 0.35 : 1.0;
+        const sd = seeds[i % seeds.length];
+        const driftY = (
+          Math.sin(t * sd.f1 + sd.p1) * 0.8 +
+          Math.sin(t * sd.f2 + sd.p2) * 0.4 +
+          Math.sin(t * sd.f3 + sd.p3) * 0.3
+        ) * driftScale;
+
+        const driftX = (
+          Math.cos(t * sd.f2 + sd.p1) * 0.3 +
+          Math.sin(t * sd.f3 + sd.p2) * 0.2
+        ) * driftScale;
+
+        const breathingMicroTilt = (
+          Math.sin(t * sd.f1 * 0.8 + sd.p3) * 0.18 +
+          Math.cos(t * sd.f3 * 0.9 + sd.p1) * 0.10
+        ) * driftScale;
+
+        const dragTilt = Math.max(-9, Math.min(9, s.dragVelX * 0.12));
+        const tilt = s.baseTilt + breathingMicroTilt + dragTilt;
+
+        const totalXPx = (driftX + s.dragX + s.pushX) * unitPx;
+        const totalYPx = (s.baseY + driftY + s.hoverLift + s.dragY + s.pushY + (s.dragging ? 0 : waveY)) * unitPx;
+
+        s.el.style.transform = `translate3d(${totalXPx.toFixed(2)}px, ${totalYPx.toFixed(2)}px, 0) rotate(${tilt.toFixed(2)}deg) scale(${s.hoverScale.toFixed(4)})`;
+      });
+
+      if (!portrait) {
+        const centerWaveY = sampleWaterSurface(0, 0, nowMs);
+        let dotPushX = 0;
+        let dotPushY = 0;
+        if (draggerPos) {
+          const centerX = ((slots.length - 1) / 2) * 36;
+          const dx = centerX - draggerPos.x;
+          const dy = 0 - draggerPos.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 42 && dist > 0.1) {
+            const falloff = Math.pow(1 - dist / 42, 2);
+            dotPushX = (dx / dist) * falloff * 4.5;
+            dotPushY = (dy / dist) * falloff * 4.5;
+          }
+        }
+
+        const d1x = (dotPushX * unitPx).toFixed(2);
+        const d1y = ((Math.sin(t * 0.85) * 0.4 + centerWaveY + dotPushY) * unitPx).toFixed(2);
+        const d2y = ((Math.cos(t * 0.8) * 0.4 + centerWaveY + dotPushY) * unitPx).toFixed(2);
+
+        dot1.style.transform = `translate3d(${d1x}px, ${d1y}px, 0) scale(${(1 + Math.sin(t * 1.1) * 0.025).toFixed(4)})`;
+        dot2.style.transform = `translate3d(${d1x}px, ${d2y}px, 0) scale(${(1 + Math.cos(t * 1.05) * 0.025).toFixed(4)})`;
+      }
+
+      requestAnimationFrame(animate);
+    }
+
+    checkTime(true);
+    setInterval(() => checkTime(false), 1000);
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
