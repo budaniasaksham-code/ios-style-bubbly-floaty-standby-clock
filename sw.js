@@ -1,4 +1,4 @@
-const CACHE = 'solar-clock-v1';
+const CACHE = 'solar-clock-v2';
 const ASSETS = ['./', './index.html', './sw.js'];
 
 self.addEventListener('install', (e) => {
