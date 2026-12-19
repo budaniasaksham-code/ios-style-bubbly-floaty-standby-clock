@@ -365,7 +365,9 @@
     let lastWakeTime = 0;
     let lastMouseWake = 0;
     let longPressTimer = null;
-    let fourFingerTriggered = false;
+    let peakTouchCount = 0;
+    let gestureMoved = false;
+    let twoFingerTapTimer = null;
 
     function createGlyphElement(char) {
       const div = document.createElement('div');
@@ -409,53 +411,75 @@
     });
 
     // Multi-touch shortcuts:
-    // 2-finger tap = 12h/24h | 3-finger tap = Leading zero | 4-finger tap = Burnless Mode | Long-press background = Lock/Unlock
+    // 2-finger single tap = 12h/24h | 2-finger double tap = Burnless Mode | 3-finger tap = Leading zero | 4-finger tap = Burnless Mode | Long-press background = Lock/Unlock
     document.body.addEventListener('touchstart', (e) => {
-      if (e.touches.length === 4) {
-        e.preventDefault();
+      if (e.touches.length > peakTouchCount) {
+        peakTouchCount = e.touches.length;
+      }
+      if (e.touches.length >= 2) {
         clearTimeout(longPressTimer);
         suppressNextClick = true;
-        if (!fourFingerTriggered) {
-          fourFingerTriggered = true;
-          toggleBurnlessMode();
+      } else if (e.touches.length === 1) {
+        gestureMoved = false;
+        if (e.target === document.body) {
+          longPressTimer = setTimeout(() => {
+            suppressNextClick = true;
+            peakTouchCount = 0;
+            toggleScreenLock();
+          }, 650);
         }
-        return;
       }
-      if (e.touches.length === 2 && !isLocked) {
-        e.preventDefault();
-        clearTimeout(longPressTimer);
-        suppressNextClick = true;
-        use24Hour = !use24Hour;
-        localStorage.setItem('solar_24h', use24Hour);
-        lastHourStr = '';
-        checkTime();
-        showToast(use24Hour ? '24-Hour Format' : '12-Hour Format');
-        return;
-      }
-      if (e.touches.length === 3 && !isLocked) {
-        e.preventDefault();
-        clearTimeout(longPressTimer);
-        suppressNextClick = true;
-        padZero = !padZero;
-        localStorage.setItem('solar_padZero', padZero);
-        lastHourStr = '';
-        checkTime();
-        showToast(padZero ? 'Leading Zero On' : 'Leading Zero Off');
-        return;
-      }
-      if (e.touches.length === 1 && e.target === document.body) {
-        longPressTimer = setTimeout(() => {
-          suppressNextClick = true;
-          toggleScreenLock();
-        }, 650);
-      }
-    }, { passive: false });
+    }, { passive: true });
 
-    document.body.addEventListener('touchmove', () => clearTimeout(longPressTimer));
+    document.body.addEventListener('touchmove', () => {
+      gestureMoved = true;
+      clearTimeout(longPressTimer);
+    }, { passive: true });
+
     document.body.addEventListener('touchend', (e) => {
       clearTimeout(longPressTimer);
       if (e.touches.length === 0) {
-        fourFingerTriggered = false;
+        const fingers = peakTouchCount;
+        peakTouchCount = 0;
+
+        if (fingers >= 4 && !gestureMoved) {
+          clearTimeout(twoFingerTapTimer);
+          twoFingerTapTimer = null;
+          suppressNextClick = true;
+          toggleBurnlessMode();
+          return;
+        }
+        if (fingers === 3 && !gestureMoved && !isLocked) {
+          clearTimeout(twoFingerTapTimer);
+          twoFingerTapTimer = null;
+          suppressNextClick = true;
+          padZero = !padZero;
+          localStorage.setItem('solar_padZero', padZero);
+          lastHourStr = '';
+          checkTime();
+          showToast(padZero ? 'Leading Zero On' : 'Leading Zero Off');
+          return;
+        }
+        if (fingers === 2 && !gestureMoved) {
+          suppressNextClick = true;
+          if (twoFingerTapTimer) {
+            clearTimeout(twoFingerTapTimer);
+            twoFingerTapTimer = null;
+            toggleBurnlessMode();
+          } else {
+            twoFingerTapTimer = setTimeout(() => {
+              twoFingerTapTimer = null;
+              if (!isLocked) {
+                use24Hour = !use24Hour;
+                localStorage.setItem('solar_24h', use24Hour);
+                lastHourStr = '';
+                checkTime();
+                showToast(use24Hour ? '24-Hour Format' : '12-Hour Format');
+              }
+            }, 300);
+          }
+          return;
+        }
       }
     });
 
